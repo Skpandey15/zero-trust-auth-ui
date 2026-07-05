@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { tokenStore } from '../api/tokenStore';
-import { api } from '../api/client';
+import { api, tryRefresh } from '../api/client';
 import { decodeJwt } from '../api/jwt';
 import type { TokenResponse, UserProfile } from '../api/types';
 
@@ -46,17 +46,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // On mount, restore the session from the httpOnly refresh cookie (silent refresh),
+  // then load the profile. Runs once — login/logout drive updates thereafter.
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
+      if (!tokenStore.getAccess()) await tryRefresh();
       await refreshUser();
       if (active) setLoading(false);
     })();
     return () => {
       active = false;
     };
-  }, [access, refreshUser]);
+  }, [refreshUser]);
 
   const login = useCallback(async (email: string, password: string, otpCode?: string) => {
     const data = await api<TokenResponse>('/api/auth/login', {
@@ -64,7 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       auth: false,
       body: { email, password, otpCode: otpCode || undefined },
     });
-    tokenStore.set(data);
+    tokenStore.set(data.accessToken); // access token in memory; refresh set as a cookie
   }, []);
 
   const register = useCallback(

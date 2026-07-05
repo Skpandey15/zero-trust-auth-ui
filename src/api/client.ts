@@ -20,29 +20,34 @@ interface RequestOptions {
   auth?: boolean;
 }
 
-// Single in-flight refresh shared by all callers, so a burst of 401s triggers
-// exactly one /refresh round-trip.
+// Single in-flight refresh shared by all callers.
 let refreshing: Promise<boolean> | null = null;
 
 async function doRefresh(): Promise<boolean> {
-  const rt = tokenStore.getRefresh();
-  if (!rt) return false;
   try {
+    // No body: the refresh token rides in the httpOnly cookie, sent because of
+    // credentials:'include'. Response carries a fresh access token.
     const res = await fetch(apiUrl('/api/auth/refresh'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: rt }),
+      credentials: 'include',
     });
     if (!res.ok) {
       tokenStore.clear();
       return false;
     }
-    tokenStore.set(await res.json());
+    const data = await res.json();
+    tokenStore.set(data.accessToken);
     return true;
   } catch {
     tokenStore.clear();
     return false;
   }
+}
+
+/** Restore a session on app load from the refresh cookie. True if now signed in. */
+export function tryRefresh(): Promise<boolean> {
+  if (!refreshing) refreshing = doRefresh().finally(() => (refreshing = null));
+  return refreshing;
 }
 
 async function parse<T>(res: Response): Promise<T> {
@@ -66,18 +71,18 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: 'include', // send/receive the refresh cookie on auth calls
     };
   };
 
   const url = apiUrl(path);
   let res = await fetch(url, buildInit());
 
-  // On an expired access token, refresh once and retry — but never for the auth
-  // endpoints themselves (a 401 there is a real credential failure).
+  // On an expired access token, silently refresh (via cookie) once and retry.
+  // Never for the auth endpoints themselves (a 401 there is a real failure).
   const isAuthCall = path.startsWith('/api/auth/');
-  if (res.status === 401 && auth && tokenStore.getRefresh() && !isAuthCall) {
-    if (!refreshing) refreshing = doRefresh().finally(() => (refreshing = null));
-    const ok = await refreshing;
+  if (res.status === 401 && auth && !isAuthCall) {
+    const ok = await tryRefresh();
     if (ok) res = await fetch(url, buildInit());
   }
 

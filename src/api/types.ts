@@ -9,7 +9,7 @@ export interface UserProfile {
 
 export interface TokenResponse {
   accessToken: string;
-  refreshToken: string;
+  refreshToken?: string | null; // no longer sent in the body — it's an httpOnly cookie
   tokenType: string;
   expiresInSeconds: number;
 }
